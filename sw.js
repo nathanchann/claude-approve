@@ -21,6 +21,16 @@ async function onPush(e) {
     if (r) { r.status = "done"; r.label = m.label; r.doneAt = Date.now(); await reqPut(r); }
     // iOS needs every push to show something: replace the request's notification in place.
     await reg.showNotification(m.label || "Done", { body: m.rule || "", tag: m.key, data: { key: m.key }, silent: true });
+  } else if (m.t === "alert") {
+    // "Claude needs you": a block your approval couldn't clear. Kept in the app until you tap Done.
+    const key = m.tag || "alert-" + Date.now();
+    await reqPut({ key, kind: "alert", what: m.what || m.body || "", where: m.where || "", from: m.from || "",
+                   rule: m.rule || "", status: "needs", at: Date.now() });
+    if (m.rule) {  // mark the request it follows up on
+      const r = (await reqAll()).filter((x) => x.kind !== "alert" && x.rule === m.rule).sort((a, b) => b.at - a.at)[0];
+      if (r) { r.needs = m.what || m.body || ""; await reqPut(r); }
+    }
+    await reg.showNotification(m.title || "Claude needs you", { body: m.body || "", tag: key, data: { key } });
   } else if (m.t === "paired") {
     await kvSet("paired", true);
     await reg.showNotification("Paired ✅", { body: "Claude permission requests will show up here.", tag: "paired" });
