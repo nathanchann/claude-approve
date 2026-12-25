@@ -5,11 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Approve">
+<meta name="apple-mobile-web-app-title" content="Claude Report">
 <meta name="theme-color" content="#111111">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
-<title>Claude Approve</title>
+<title>Claude Report</title>
 <style>
   :root { color-scheme: dark; --bg:#111; --card:#1c1c1e; --line:#2c2c2e; --text:#f2f2f7; --muted:#8e8e93; --ok:#30d158; --no:#ff453a; }
   * { box-sizing: border-box; }
@@ -41,10 +41,27 @@
   .alert .what { font-weight:600; font-size:18px; margin-top:6px; }
   .done-btn { background:#3a3a3c; }
   .needs { color:#ff9f0a; font-weight:600; margin-top:10px; }
+  body.has-tabs { padding-bottom: calc(env(safe-area-inset-bottom) + 84px); }
+  .tabs { position:fixed; left:0; right:0; bottom:0; display:flex; background:rgba(28,28,30,.92); -webkit-backdrop-filter:blur(20px);
+          backdrop-filter:blur(20px); border-top:1px solid var(--line); padding:6px 8px calc(env(safe-area-inset-bottom) + 6px); z-index:5; }
+  .tabs button { background:none; color:var(--muted); font:600 13px -apple-system, system-ui, sans-serif; padding:8px 4px; border-radius:10px; }
+  .tabs button.on { color:var(--text); background:#2c2c2e; }
+  .badge { display:inline-block; min-width:18px; padding:1px 6px; margin-left:6px; border-radius:9px; background:#ff9f0a; color:#1a1000; font-size:12px; }
+  .bhead { display:flex; align-items:baseline; justify-content:space-between; margin:0 4px 10px; color:var(--muted); font-size:13px; }
+  .bhead button { flex:none; background:#2c2c2e; padding:7px 12px; font-size:13px; border-radius:9px; }
+  .board { display:flex; gap:6px; overflow-x:auto; scroll-snap-type:x mandatory; padding-bottom:8px; -webkit-overflow-scrolling:touch; }
+  .col { flex:0 0 calc((100% - 18px) / 4); scroll-snap-align:start; background:var(--card); border-radius:12px; padding:8px 7px; min-width:0; }
+  .col h2 { font-size:13px; margin:0 0 2px; letter-spacing:-0.01em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .col .count { font-size:11px; color:var(--muted); margin-bottom:6px; }
+  .grp { font:700 9.5px -apple-system, system-ui, sans-serif; text-transform:uppercase; letter-spacing:.05em; margin:10px 0 4px; }
+  .th { display:block; color:inherit; text-decoration:none; padding:6px 0; border-top:1px solid var(--line); }
+  .th .tt { font-weight:600; font-size:11.5px; line-height:1.25; color:#64a8ff; word-break:break-word; }
+  .th ul { margin:3px 0 0; padding-left:11px; } .th li { font-size:10.5px; line-height:1.3; color:var(--muted); margin:2px 0; word-break:break-word; }
+  .th .new { font-size:9px; font-weight:700; color:#0a84ff; margin-left:3px; }
 </style>
 </head>
 <body>
-<h1>Claude Approve</h1>
+<h1 id="h1">Claude Report</h1>
 
 <section id="v-install" class="hide">
   <div class="card">
@@ -52,14 +69,14 @@
     <ol>
       <li>Tap the Share button in Safari</li>
       <li>Tap <b>Add to Home Screen</b>, then <b>Add</b></li>
-      <li>Open <b>Approve</b> from your Home Screen</li>
+      <li>Open <b>Claude Report</b> from your Home Screen</li>
     </ol>
   </div>
 </section>
 
 <section id="v-setup" class="hide">
   <div class="card">
-    <p style="color:var(--text)">Get a notification whenever Claude asks for a new permission, and approve it with one tap.</p>
+    <p style="color:var(--text)">Get a notification whenever Claude asks for a permission or needs you, approve it with one tap, and see every project's status on the Board.</p>
     <div class="row"><button class="primary" id="b-enable">Turn on notifications</button></div>
     <div class="status" id="setup-msg"></div>
   </div>
@@ -77,6 +94,16 @@
   <div id="list"></div>
 </section>
 
+<section id="v-board" class="hide">
+  <div class="bhead"><span id="board-at"></span><button id="b-board">Refresh</button></div>
+  <div id="board"></div>
+</section>
+
+<nav class="tabs hide" id="tabs">
+  <button id="t-main">Approvals<span id="badge-main"></span></button>
+  <button id="t-board">Board<span id="badge-board"></span></button>
+</nav>
+
 <div class="foot" id="foot"></div>
 
 <script src="config.js"></script>
@@ -89,7 +116,17 @@ const unb64u = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/
 const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 const standalone = navigator.standalone || matchMedia("(display-mode: standalone)").matches;
 
-function show(v) { for (const s of ["install", "setup", "pair", "main"]) $("v-" + s).classList.toggle("hide", s !== v); }
+let page = localStorage.getItem("page") === "board" ? "board" : "main";
+function show(v) {
+  for (const s of ["install", "setup", "pair", "main", "board"]) $("v-" + s).classList.toggle("hide", s !== v);
+  const tabs = v === "main" || v === "board";
+  $("tabs").classList.toggle("hide", !tabs);
+  document.body.classList.toggle("has-tabs", tabs);
+  $("t-main").classList.toggle("on", v === "main");
+  $("t-board").classList.toggle("on", v === "board");
+  $("h1").textContent = v === "board" ? "Board" : v === "main" ? "Approvals" : "Claude Report";
+}
+function setPage(p) { page = p; localStorage.setItem("page", p); render(); }
 
 async function post(msg) {
   // ntfy.sh stopped taking posts from web pages (Dec 2026), so answers go to our own relay.
@@ -109,7 +146,7 @@ async function enable() {
   try {
     msg.textContent = "Asking for permission…";
     const perm = await Notification.requestPermission();
-    if (perm !== "granted") throw new Error("Notifications are off. Turn them on in Settings > Notifications > Approve.");
+    if (perm !== "granted") throw new Error("Notifications are off. Turn them on in Settings > Notifications > Claude Report.");
     const reg = await navigator.serviceWorker.ready;
     let sub = await reg.pushManager.getSubscription();
     if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: unb64u(CONFIG.vapidPublicKey) });
@@ -177,8 +214,10 @@ async function render() {
   if ($("repair")) $("repair").onclick = async (e) => { e.preventDefault(); if (confirm("Pair this phone again?")) { await kvDel("keypair"); await kvDel("paired"); render(); } };
   if (!kp) return show("setup");
   if (!paired) { show("pair"); $("pair-code").textContent = await kvGet("code"); return; }
-  show("main");
   syncSubscription().catch(() => {});
+  if (page === "board") { show("board"); renderBadges(); return renderBoard(); }
+  show("main");
+  renderBadges();
   const week = Date.now() - 7 * 864e5;
   let all = await reqAll();
   for (const r of all) if (r.at < week) await reqDel(r.key);
@@ -220,6 +259,84 @@ async function render() {
   list.querySelectorAll("button[data-k]").forEach((b) => (b.onclick = () => { b.disabled = true; answer(b.dataset.k, b.dataset.a); }));
 }
 
+// ---- Board: the /s board from Claude Status on the Mac, sealed with a key only this phone has.
+const ORDER = ["Needs you", "Still working", "Failed", "Your questions", "To-do (not started)", "Done"];
+const GCOLOR = { "Needs you": "#ff9f0a", "Still working": "#0a84ff", "Done": "#30d158", "Failed": "#ff453a",
+                 "To-do (not started)": "#8e8e93", "Your questions": "#bf5af2" };
+let boardCache = null;
+
+async function askBoardKey() {
+  const last = Number(localStorage.getItem("keyreqAt") || 0);
+  if (Date.now() - last < 70000) return;
+  localStorage.setItem("keyreqAt", String(Date.now()));
+  const ts = Math.floor(Date.now() / 1000);
+  await post({ t: "keyreq", ts, sig: await sign(["claude-allow/v1", "keyreq", ts].join("\n")) });
+}
+
+async function loadBoard() {
+  const key = await kvGet("boardKey");
+  if (!key) { askBoardKey().catch(() => {}); return { error: "Getting the board key from your Mac…" }; }
+  const r = await fetch(CONFIG.relay + "/" + CONFIG.topic + "/board", { cache: "no-store" });
+  if (r.status === 404) return { error: "Your Mac hasn't sent a board yet. Open Claude Status on the Mac." };
+  if (!r.ok) throw new Error("couldn't load (" + r.status + ")");
+  const box = await r.json();
+  const k = await crypto.subtle.importKey("raw", unb64u(key), "AES-GCM", false, ["decrypt"]);
+  try {
+    const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64u(box.iv), additionalData: enc.encode("claude-report/board/v1") },
+                                           k, unb64u(box.ct));
+    return JSON.parse(new TextDecoder().decode(pt));
+  } catch (_) {
+    await kvDel("boardKey"); askBoardKey().catch(() => {});
+    return { error: "The board key changed. Getting the new one from your Mac…" };
+  }
+}
+
+function ago(iso) {
+  if (!iso) return "";
+  const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
+  return s < 90 ? "just now" : s < 5400 ? Math.round(s / 60) + " min ago" : s < 129600 ? Math.round(s / 3600) + " h ago" : Math.round(s / 86400) + " d ago";
+}
+const plain = (s) => String(s || "").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/\*\*|`/g, "");
+
+function drawBoard(b) {
+  const el = $("board");
+  if (!b) { el.innerHTML = '<div class="empty">Loading…</div>'; return; }
+  if (b.error) { el.innerHTML = `<div class="empty">${esc(b.error)}</div>`; $("board-at").textContent = ""; return; }
+  $("board-at").textContent = "Updated " + ago(b.at || b.sent);
+  const cols = (b.projects || []).filter((p) => p.threads && p.threads.length)
+    .sort((x, y) => y.threads.filter((t) => t.state === "Needs you").length - x.threads.filter((t) => t.state === "Needs you").length);
+  if (!cols.length) { el.innerHTML = '<div class="empty">Nothing on the board right now.</div>'; return; }
+  el.innerHTML = '<div class="board">' + cols.map((p) => {
+    const needs = p.threads.filter((t) => t.state === "Needs you").length;
+    const groups = ORDER.concat([...new Set(p.threads.map((t) => t.state))].filter((s) => !ORDER.includes(s)))
+      .map((g) => [g, p.threads.filter((t) => t.state === g)]).filter(([, ts]) => ts.length);
+    return `<div class="col"><h2>${esc(p.name)}</h2>
+      <div class="count">${needs ? `<span style="color:#ff9f0a">${needs} need${needs === 1 ? "s" : ""} you</span> · ` : ""}${p.threads.length} thread${p.threads.length === 1 ? "" : "s"}</div>
+      ${groups.map(([g, ts]) => `<div class="grp" style="color:${GCOLOR[g] || "var(--muted)"}">${esc(g)}</div>` + ts.map((t) => {
+        const url = t.id && t.id.startsWith("cmsg_") ? `https://claude.ai/code/project/${encodeURIComponent(p.id)}?thread=${encodeURIComponent(t.id)}`
+          : `https://claude.ai/code/project/${encodeURIComponent(p.id)}`;
+        return `<a class="th" href="${esc(url)}" target="_blank" rel="noopener"><div class="tt">${esc(t.title)}${t.new ? '<span class="new">NEW</span>' : ""}</div>
+          ${t.bullets && t.bullets.length ? `<ul>${t.bullets.map((x) => `<li>${esc(plain(x))}</li>`).join("")}</ul>` : ""}</a>`;
+      }).join("")).join("")}</div>`;
+  }).join("") + "</div>";
+}
+
+async function renderBoard() {
+  drawBoard(boardCache);
+  try { boardCache = await loadBoard(); } catch (e) { boardCache = boardCache && !boardCache.error ? boardCache : { error: "Couldn't load the board: " + (e.message || e) }; }
+  if (page === "board") { drawBoard(boardCache); renderBadges(); }
+}
+
+async function renderBadges() {
+  const open = (await reqAll()).filter((r) => (r.kind === "alert" ? r.status === "needs" : r.status === "pending")).length;
+  $("badge-main").innerHTML = open ? `<span class="badge">${open}</span>` : "";
+  const needs = boardCache && boardCache.projects ? boardCache.projects.reduce((n, p) => n + p.threads.filter((t) => t.state === "Needs you").length, 0) : 0;
+  $("badge-board").innerHTML = needs ? `<span class="badge">${needs}</span>` : "";
+}
+
+$("t-main").onclick = () => setPage("main");
+$("t-board").onclick = () => setPage("board");
+$("b-board").onclick = () => renderBoard();
 $("b-enable").onclick = enable;
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js");
