@@ -31,6 +31,10 @@ async function onPush(e) {
       if (r) { r.needs = m.what || m.body || ""; await reqPut(r); }
     }
     await reg.showNotification(m.title || "Claude needs you", { body: m.body || "", tag: key, data: { key } });
+  } else if (m.t === "boardkey") {
+    // The key the Mac seals the Board with. It only ever travels inside this end-to-end encrypted push.
+    if (typeof m.key === "string") await kvSet("boardKey", m.key);
+    await reg.showNotification("Board is ready", { body: "Your projects now show on the Board page.", tag: "boardkey", silent: true });
   } else if (m.t === "paired") {
     await kvSet("paired", true);
     await reg.showNotification("Paired ✅", { body: "Claude permission requests will show up here.", tag: "paired" });
