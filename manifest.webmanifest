@@ -1,6 +1,6 @@
 {
-  "name": "Claude Approve",
-  "short_name": "Approve",
+  "name": "Claude Report",
+  "short_name": "Claude Report",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
