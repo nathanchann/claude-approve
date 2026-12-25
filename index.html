@@ -318,12 +318,10 @@ function drawBoard(b) {
     .sort((x, y) => y.threads.filter((t) => t.state === "Needs you").length - x.threads.filter((t) => t.state === "Needs you").length);
   if (!cols.length) { el.innerHTML = '<div class="empty">Nothing on the board right now.</div>'; return; }
   el.innerHTML = '<div class="board">' + cols.map((p) => {
-    const needs = p.threads.filter((t) => t.state === "Needs you").length;
     const groups = ORDER.concat([...new Set(p.threads.map((t) => t.state))].filter((s) => !ORDER.includes(s)))
       .map((g) => [g, p.threads.filter((t) => t.state === g)]).filter(([, ts]) => ts.length);
     return `<div class="col"><h2>${esc(p.name)}</h2>
       <div class="count" data-ago="${esc(p.feedAt || "")}" data-updating="${p.updating ? 1 : 0}"></div>
-      <div class="count">${needs ? `<span style="color:#ff9f0a">${needs} need${needs === 1 ? "s" : ""} you</span> · ` : ""}${p.threads.length} thread${p.threads.length === 1 ? "" : "s"}</div>
       ${groups.map(([g, ts]) => `<div class="grp" style="color:${GCOLOR[g] || "var(--muted)"}">${esc(g)}</div>` + ts.map((t) => {
         const url = t.id && t.id.startsWith("cmsg_") ? `https://claude.ai/code/project/${encodeURIComponent(p.id)}?thread=${encodeURIComponent(t.id)}`
           : `https://claude.ai/code/project/${encodeURIComponent(p.id)}`;
