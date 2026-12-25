@@ -36,6 +36,11 @@
   ol { color:var(--muted); padding-left:22px; } li { margin:8px 0; }
   .hide { display:none; }
   .flash { outline: 2px solid #0a84ff; }
+  .alert { border:1px solid #ff9f0a; }
+  .alert .title { color:#ff9f0a; font-weight:700; font-size:14px; text-transform:uppercase; letter-spacing:.04em; }
+  .alert .what { font-weight:600; font-size:18px; margin-top:6px; }
+  .done-btn { background:#3a3a3c; }
+  .needs { color:#ff9f0a; font-weight:600; margin-top:10px; }
 </style>
 </head>
 <body>
@@ -177,11 +182,24 @@ async function render() {
   const week = Date.now() - 7 * 864e5;
   let all = await reqAll();
   for (const r of all) if (r.at < week) await reqDel(r.key);
-  all = all.filter((r) => r.at >= week).sort((a, b) => (a.status === "done") - (b.status === "done") || b.at - a.at);
+  const open = (r) => (r.kind === "alert" ? r.status === "needs" : r.status !== "done");
+  all = all.filter((r) => r.at >= week).sort((a, b) => open(b) - open(a)
+    || ((b.kind === "alert" && open(b)) - (a.kind === "alert" && open(a))) || b.at - a.at);
   const focus = (location.hash.match(/k=([\w-]+)/) || [])[1];
   const list = $("list");
-  if (!all.length) { list.innerHTML = '<div class="empty">Nothing waiting. You\'ll get a notification when Claude asks for something.</div>'; return; }
+  if (!all.length) { list.innerHTML = '<div class="empty">Nothing waiting. You\'ll get a notification when Claude asks for something or needs you.</div>'; return; }
   list.innerHTML = all.map((r) => {
+    if (r.kind === "alert") {
+      const live = r.status === "needs";
+      return `<div class="card alert ${live ? "" : "done"} ${r.key === focus ? "flash" : ""}">
+        <div class="title">${live ? "Claude needs you" : "Handled"}</div>
+        <div class="what">${esc(r.what)}</div>
+        ${r.where ? `<div class="meta">Where: ${esc(r.where)}</div>` : ""}
+        ${r.rule ? `<div class="meta">Your approval of <span class="rule" style="font-size:14px">${esc(r.rule)}</span> didn't unblock it.</div>` : ""}
+        ${r.from ? `<div class="meta">From: ${esc(r.from)}</div>` : ""}
+        ${live ? `<div class="row"><button class="done-btn" data-alert="${esc(r.key)}">Done</button></div>` : ""}
+      </div>`;
+    }
     const st = r.status === "done" ? r.label
       : r.status === "sending" ? "Sending…"
       : r.status === "sent" ? (r.action === "approve" ? "Approved, waiting for your Mac…" : "Rejected, waiting for your Mac…")
@@ -193,8 +211,12 @@ async function render() {
       ${r.reason ? `<div class="meta">Why: ${esc(r.reason)}</div>` : ""}
       ${r.from ? `<div class="meta">From: ${esc(r.from)}</div>` : ""}
       ${btns}${st ? `<div class="status">${esc(st)}</div>` : ""}${r.error ? `<div class="meta">${esc(r.error)}</div>` : ""}
+      ${r.needs ? `<div class="needs">Approved, but Claude still needs you: ${esc(r.needs)}</div>` : ""}
     </div>`;
   }).join("");
+  list.querySelectorAll("button[data-alert]").forEach((b) => (b.onclick = async () => {
+    const a = await reqGet(b.dataset.alert); if (a) { a.status = "handled"; await reqPut(a); } render();
+  }));
   list.querySelectorAll("button[data-k]").forEach((b) => (b.onclick = () => { b.disabled = true; answer(b.dataset.k, b.dataset.a); }));
 }
 
