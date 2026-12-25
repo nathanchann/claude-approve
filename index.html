@@ -87,7 +87,8 @@ const standalone = navigator.standalone || matchMedia("(display-mode: standalone
 function show(v) { for (const s of ["install", "setup", "pair", "main"]) $("v-" + s).classList.toggle("hide", s !== v); }
 
 async function post(msg) {
-  const r = await fetch("https://ntfy.sh/" + CONFIG.topic, { method: "POST", body: JSON.stringify(msg) });
+  // ntfy.sh stopped taking posts from web pages (Dec 2026), so answers go to our own relay.
+  const r = await fetch((CONFIG.relay || "https://ntfy.sh") + "/" + CONFIG.topic, { method: "POST", body: JSON.stringify(msg) });
   if (!r.ok) throw new Error("send failed (" + r.status + ")");
 }
 
