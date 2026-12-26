@@ -65,6 +65,34 @@
   .th .tt svg { flex:none; width:10px; height:10px; margin-top:2px; }
   .th ul { margin:3px 0 0; padding-left:11px; } .th li { font-size:10.5px; line-height:1.3; color:var(--text); margin:2px 0; word-break:break-word; }
   .th .new { font-size:8.5px; font-weight:700; color:var(--link); background:color-mix(in srgb, var(--link) 14%, transparent); border-radius:6px; padding:0 4px; margin-left:3px; white-space:nowrap; }
+  .vbar { margin:0 0 10px; }
+  .seg { display:flex; background:var(--btn); border-radius:10px; padding:2px; }
+  .seg button { padding:7px 4px; font-size:13px; border-radius:8px; background:none; color:var(--muted); }
+  .seg button.on { background:var(--card); color:var(--text); box-shadow:0 1px 3px rgba(0,0,0,.12); }
+  .chips { display:flex; gap:6px; margin-top:8px; }
+  .chips button { flex:none; padding:6px 10px; font-size:12.5px; border-radius:16px; background:var(--card); border:1px solid var(--border); color:var(--text); }
+  .chips button.on { background:var(--link); border-color:var(--link); color:#fff; }
+  .grp { cursor:pointer; user-select:none; -webkit-user-select:none; }
+  .grp .chev { display:inline-block; margin-left:4px; color:var(--muted); font-weight:500; transition:transform .15s; }
+  .grp.folded .chev { transform:rotate(-90deg); }
+  .list .col { flex:none; width:auto; margin:0 0 10px; padding:12px 14px; }
+  .list .col h2 { font-size:17px; display:inline; margin-right:6px; } .list .pill { font-size:11px; vertical-align:2px; }
+  .list .count { font-size:12.5px; } .list .grp { font-size:13.5px; margin-top:12px; }
+  .list .th .tt { font-size:15px; grid-template-columns:13px 1fr; gap:5px; } .list .th .tt svg { width:13px; height:13px; margin-top:3px; }
+  .list .th li { font-size:13px; } .list .th ul { padding-left:16px; }
+  .tiles { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .tile { background:var(--tile); border:1px solid var(--border); border-radius:14px; padding:12px; cursor:pointer; min-width:0; }
+  .tile h2 { font-size:16px; margin:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .tile .stats { display:flex; flex-wrap:wrap; gap:4px 8px; margin:8px 0 6px; font-size:12px; color:var(--muted); }
+  .tile .stats i { display:inline-block; width:7px; height:7px; border-radius:4px; margin-right:3px; vertical-align:1px; }
+  .tile .top { font-size:12.5px; line-height:1.3; color:var(--link); font-weight:600; margin-top:5px; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+  .back { flex:none; background:none; color:var(--link); padding:4px 0 10px; font-size:15px; text-align:left; }
+  .sheet { position:fixed; inset:0; background:rgba(0,0,0,.35); z-index:10; display:flex; align-items:flex-end; }
+  .sheet.hide { display:none; }
+  .sheet-box { background:var(--card); width:100%; border-radius:16px 16px 0 0; padding:14px 16px calc(env(safe-area-inset-bottom) + 18px); max-height:70vh; overflow:auto; }
+  .sheet-head { display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; } .sheet-head button { flex:none; padding:7px 14px; font-size:14px; }
+  .sheet label { display:flex; align-items:center; gap:10px; padding:11px 2px; border-top:1px solid var(--line); font-size:16px; }
+  .sheet input { width:20px; height:20px; accent-color:var(--link); }
   .theme { margin-top:10px; } .theme button { flex:none; background:none; color:var(--muted); font-size:13px; padding:4px 8px; text-decoration:underline; }
 </style>
 </head>
@@ -104,7 +132,12 @@
 
 <section id="v-board" class="hide">
   <div class="bhead"><span id="board-at"></span><button id="b-board">Refresh</button></div>
+  <div class="vbar">
+    <div class="seg" id="v-layout"><button data-l="columns">Columns</button><button data-l="list">List</button><button data-l="tiles">Tiles</button></div>
+    <div class="chips"><button id="v-needs">Needs you only</button><button id="v-compact">Titles only</button><button id="v-projects">Projects</button></div>
+  </div>
   <div id="board"></div>
+  <div id="sheet" class="sheet hide"><div class="sheet-box"><div class="sheet-head"><b>Show projects</b><button id="sheet-done">Done</button></div><div id="sheet-list"></div></div></div>
 </section>
 
 <nav class="tabs hide" id="tabs">
@@ -328,31 +361,109 @@ function tick() {
 setInterval(tick, 1000);
 const plain = (s) => String(s || "").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/\*\*|`/g, "");
 
+// View settings for the Board, kept on this phone.
+const view = Object.assign({ layout: "columns", needsOnly: false, compact: false, hidden: [], folded: [], focus: null },
+                           JSON.parse(localStorage.getItem("boardView") || "{}"));
+function saveView() { localStorage.setItem("boardView", JSON.stringify(view)); }
+const COUNT_COLOR = { "Needs you": "var(--needs)", "Still working": "#0a84ff", "Done": "#30c85e", "Failed": "#ff3b30" };
+
+function threadHTML(p, t) {
+  const url = t.id && t.id.startsWith("cmsg_") ? `https://claude.ai/code/project/${encodeURIComponent(p.id)}?thread=${encodeURIComponent(t.id)}`
+    : `https://claude.ai/code/project/${encodeURIComponent(p.id)}`;
+  const icon = t.state === "Done" ? ICON_DONE : t.state === "Failed" ? ICON_FAIL : ICON_THREAD;
+  return `<a class="th" href="${esc(url)}" target="_blank" rel="noopener"><div class="tt">${icon}<span>${esc(t.title)}${t.new ? ' <span class="new">new</span>' : ""}</span></div>
+    ${!view.compact && t.bullets && t.bullets.length ? `<ul>${t.bullets.map((x) => `<li>${esc(plain(x))}</li>`).join("")}</ul>` : ""}</a>`;
+}
+
+function groupsOf(p) {
+  return ORDER.concat([...new Set(p.threads.map((t) => t.state))].filter((s) => !ORDER.includes(s)))
+    .map((g) => [g, p.threads.filter((t) => t.state === g)]).filter(([, ts]) => ts.length);
+}
+
+function columnHTML(p) {
+  const needs = p.threads.filter((t) => t.state === "Needs you").length;
+  return `<div class="col"><h2>${esc(p.name)}</h2>${needs ? `<span class="pill">${needs} need you</span>` : ""}
+    <div class="count" data-ago="${esc(p.feedAt || "")}" data-updating="${p.updating ? 1 : 0}"></div>
+    ${groupsOf(p).map(([g, ts]) => {
+      const key = p.id + "|" + g, folded = view.folded.includes(key);
+      return `<div class="grp ${folded ? "folded" : ""}" data-fold="${esc(key)}">${esc(g)}<span>${ts.length}</span><span class="chev">⌄</span></div>`
+        + (folded ? "" : ts.map((t) => threadHTML(p, t)).join(""));
+    }).join("")}</div>`;
+}
+
+function tileHTML(p) {
+  const needs = p.threads.filter((t) => t.state === "Needs you");
+  const counts = groupsOf(p).map(([g, ts]) => `<span><i style="background:${COUNT_COLOR[g] || "var(--muted)"}"></i>${ts.length} ${esc(g.toLowerCase())}</span>`).join("");
+  return `<div class="tile" data-tile="${esc(p.id)}"><h2>${esc(p.name)}</h2>
+    <div class="count" data-ago="${esc(p.feedAt || "")}" data-updating="${p.updating ? 1 : 0}"></div>
+    <div class="stats">${counts}</div>
+    ${needs.slice(0, 3).map((t) => `<div class="top">${esc(t.title)}</div>`).join("")}</div>`;
+}
+
+function shownProjects(b) {
+  return (b.projects || []).filter((p) => !view.hidden.includes(p.id))
+    .map((p) => Object.assign({}, p, { threads: (p.threads || []).filter((t) => !view.needsOnly || t.state === "Needs you") }))
+    .filter((p) => p.threads.length)
+    .sort((x, y) => y.threads.filter((t) => t.state === "Needs you").length - x.threads.filter((t) => t.state === "Needs you").length);
+}
+
+function drawToolbar() {
+  document.querySelectorAll("#v-layout button").forEach((x) => x.classList.toggle("on", x.dataset.l === view.layout));
+  $("v-needs").classList.toggle("on", view.needsOnly);
+  $("v-compact").classList.toggle("on", view.compact);
+  const n = view.hidden.length;
+  $("v-projects").textContent = n ? `Projects (${n} hidden)` : "Projects";
+  $("v-projects").classList.toggle("on", n > 0);
+}
+
 function drawBoard(b) {
   const el = $("board");
+  drawToolbar();
   if (!b) { el.innerHTML = '<div class="empty">Loading…</div>'; return; }
   if (b.error) { el.innerHTML = `<div class="empty">${esc(b.error)}</div>`; delete $("board-at").dataset.ago; $("board-at").textContent = ""; return; }
   $("board-at").dataset.ago = b.at || b.sent || "";
   $("board-at").dataset.prefix = "Updated ";
-  const cols = (b.projects || []).filter((p) => p.threads && p.threads.length)
-    .sort((x, y) => y.threads.filter((t) => t.state === "Needs you").length - x.threads.filter((t) => t.state === "Needs you").length);
-  if (!cols.length) { el.innerHTML = '<div class="empty">Nothing on the board right now.</div>'; return; }
-  el.innerHTML = '<div class="board">' + cols.map((p) => {
-    const groups = ORDER.concat([...new Set(p.threads.map((t) => t.state))].filter((s) => !ORDER.includes(s)))
-      .map((g) => [g, p.threads.filter((t) => t.state === g)]).filter(([, ts]) => ts.length);
-    const needs = p.threads.filter((t) => t.state === "Needs you").length;
-    return `<div class="col"><h2>${esc(p.name)}</h2>${needs ? `<span class="pill">${needs} need you</span>` : ""}
-      <div class="count" data-ago="${esc(p.feedAt || "")}" data-updating="${p.updating ? 1 : 0}"></div>
-      ${groups.map(([g, ts]) => `<div class="grp">${esc(g)}<span>${ts.length}</span></div>` + ts.map((t) => {
-        const url = t.id && t.id.startsWith("cmsg_") ? `https://claude.ai/code/project/${encodeURIComponent(p.id)}?thread=${encodeURIComponent(t.id)}`
-          : `https://claude.ai/code/project/${encodeURIComponent(p.id)}`;
-        const icon = t.state === "Done" ? ICON_DONE : t.state === "Failed" ? ICON_FAIL : ICON_THREAD;
-        return `<a class="th" href="${esc(url)}" target="_blank" rel="noopener"><div class="tt">${icon}<span>${esc(t.title)}${t.new ? ' <span class="new">new</span>' : ""}</span></div>
-          ${t.bullets && t.bullets.length ? `<ul>${t.bullets.map((x) => `<li>${esc(plain(x))}</li>`).join("")}</ul>` : ""}</a>`;
-      }).join("")).join("")}</div>`;
-  }).join("") + "</div>";
+  const cols = shownProjects(b);
+  const keep = el.querySelector(".board"), left = keep ? keep.scrollLeft : 0;
+  if (!cols.length) {
+    el.innerHTML = `<div class="empty">${view.needsOnly ? "Nothing needs you right now." : view.hidden.length ? "Every project with threads is hidden. Tap Projects to show them." : "Nothing on the board right now."}</div>`;
+    return;
+  }
+  const focus = view.focus && cols.find((p) => p.id === view.focus);
+  if (focus) el.innerHTML = `<button class="back" data-back="1">‹ All projects</button><div class="list">${columnHTML(focus)}</div>`;
+  else if (view.layout === "list") el.innerHTML = `<div class="list">${cols.map(columnHTML).join("")}</div>`;
+  else if (view.layout === "tiles") el.innerHTML = `<div class="tiles">${cols.map(tileHTML).join("")}</div>`;
+  else el.innerHTML = `<div class="board">${cols.map(columnHTML).join("")}</div>`;
+  const nb = el.querySelector(".board"); if (nb) nb.scrollLeft = left;
   tick();
 }
+
+function openSheet() {
+  const ps = (boardCache && boardCache.projects) || [];
+  $("sheet-list").innerHTML = ps.map((p) => `<label><input type="checkbox" data-p="${esc(p.id)}" ${view.hidden.includes(p.id) ? "" : "checked"}>${esc(p.name)}
+    <span style="margin-left:auto;color:var(--muted);font-size:13px">${(p.threads || []).length}</span></label>`).join("") || '<div class="empty">No projects yet.</div>';
+  $("sheet").classList.remove("hide");
+}
+
+$("board").addEventListener("click", (e) => {
+  const fold = e.target.closest("[data-fold]"), tile = e.target.closest("[data-tile]"), back = e.target.closest("[data-back]");
+  if (fold) { const k = fold.dataset.fold; view.folded = view.folded.includes(k) ? view.folded.filter((x) => x !== k) : view.folded.concat(k); }
+  else if (tile) { view.focus = tile.dataset.tile; window.scrollTo(0, 0); }
+  else if (back) { view.focus = null; }
+  else return;
+  saveView(); drawBoard(boardCache);
+});
+document.querySelectorAll("#v-layout button").forEach((x) => (x.onclick = () => { view.layout = x.dataset.l; view.focus = null; saveView(); drawBoard(boardCache); }));
+$("v-needs").onclick = () => { view.needsOnly = !view.needsOnly; saveView(); drawBoard(boardCache); };
+$("v-compact").onclick = () => { view.compact = !view.compact; saveView(); drawBoard(boardCache); };
+$("v-projects").onclick = openSheet;
+$("sheet-list").addEventListener("change", (e) => {
+  const id = e.target.dataset.p; if (!id) return;
+  view.hidden = e.target.checked ? view.hidden.filter((x) => x !== id) : view.hidden.concat(id);
+  saveView(); drawBoard(boardCache);
+});
+$("sheet-done").onclick = () => $("sheet").classList.add("hide");
+$("sheet").addEventListener("click", (e) => { if (e.target.id === "sheet") $("sheet").classList.add("hide"); });
 
 async function renderBoard() {
   drawBoard(boardCache);
