@@ -283,7 +283,7 @@ async function render() {
   if (!kp) return show("setup");
   if (!paired) { show("pair"); $("pair-code").textContent = await kvGet("code"); return; }
   syncSubscription().catch(() => {});
-  if (page === "board") { show("board"); renderBadges(); return renderBoard(); }
+  if (page === "board") { show("board"); renderBadges(); askRefresh(false).catch(() => {}); return renderBoard(); }
   show("main");
   renderBadges();
   const week = Date.now() - 7 * 864e5;
@@ -402,7 +402,7 @@ function groupsOf(p) {
 function columnHTML(p) {
   const needs = p.threads.filter((t) => t.state === "Needs you").length;
   return `<div class="col"><h2>${esc(p.name)}</h2>${needs ? `<span class="pill">${needs} need you</span>` : ""}
-    <div class="count" data-ago="${esc(p.feedAt || "")}" data-updating="${p.updating ? 1 : 0}"></div>
+    <div class="count" data-ago="${esc(p.feedAt || "")}" data-prefix="Summary " data-updating="${p.updating ? 1 : 0}"></div>
     ${groupsOf(p).map(([g, ts]) => {
       const key = p.id + "|" + g, folded = view.folded.includes(key);
       return `<div class="grp ${folded ? "folded" : ""}" data-fold="${esc(key)}">${esc(g)}<span>${ts.length}</span><span class="chev">⌄</span></div>`
@@ -414,7 +414,7 @@ function tileHTML(p) {
   const needs = p.threads.filter((t) => t.state === "Needs you");
   const counts = groupsOf(p).map(([g, ts]) => `<span><i style="background:${COUNT_COLOR[g] || "var(--muted)"}"></i>${ts.length} ${esc(g.toLowerCase())}</span>`).join("");
   return `<div class="tile" data-tile="${esc(p.id)}"><h2>${esc(p.name)}</h2>
-    <div class="count" data-ago="${esc(p.feedAt || "")}" data-updating="${p.updating ? 1 : 0}"></div>
+    <div class="count" data-ago="${esc(p.feedAt || "")}" data-prefix="Summary " data-updating="${p.updating ? 1 : 0}"></div>
     <div class="stats">${counts}</div>
     ${needs.slice(0, 3).map((t) => `<div class="top">${esc(t.title)}</div>`).join("")}</div>`;
 }
@@ -441,7 +441,7 @@ function drawBoard(b) {
   if (!b) { el.innerHTML = '<div class="empty">Loading…</div>'; return; }
   if (b.error) { el.innerHTML = `<div class="empty">${esc(b.error)}</div>`; delete $("board-at").dataset.ago; $("board-at").textContent = ""; return; }
   $("board-at").dataset.ago = b.at || b.sent || "";
-  $("board-at").dataset.prefix = "Updated ";
+  $("board-at").dataset.prefix = "Threads checked ";
   const cols = shownProjects(b);
   const keep = el.querySelector(".board"), left = keep ? keep.scrollLeft : 0;
   if (!cols.length) {
@@ -572,6 +572,17 @@ $("sheet-list").addEventListener("change", (e) => {
 $("sheet-done").onclick = () => $("sheet").classList.add("hide");
 $("sheet").addEventListener("click", (e) => { if (e.target.id === "sheet") $("sheet").classList.add("hide"); });
 
+// Each project's summary is a /s run in its Status feed thread, which only happens when a board
+// asks. Opening this page asks for the ones over 5 minutes old (like opening the Mac board);
+// Refresh asks for all of them.
+async function askRefresh(force) {
+  const key = force ? "refreshAllAt" : "refreshAt", gap = force ? 30000 : 60000;
+  if (Date.now() - Number(localStorage.getItem(key) || 0) < gap) return;
+  localStorage.setItem(key, String(Date.now()));
+  const ts = Math.floor(Date.now() / 1000);
+  await post({ t: "refresh", force, ts, sig: await sign(["claude-allow/v1", "refresh", force ? "force" : "stale", ts].join("\n")) });
+}
+
 async function renderBoard() {
   drawBoard(boardCache);
   try { boardCache = await loadBoard(); } catch (e) { boardCache = boardCache && !boardCache.error ? boardCache : { error: "Couldn't load the board: " + (e.message || e) }; }
@@ -585,10 +596,16 @@ async function renderBadges() {
   $("badge-board").innerHTML = needs ? `<span class="badge">${needs}</span>` : "";
 }
 
-setInterval(() => { if (page === "board" && !document.hidden && !$("v-board").classList.contains("hide")) renderBoard(); }, 20000);
+// Reload every 20 s, or every 6 s while a project's summary is being written.
+let lastPoll = 0;
+setInterval(() => {
+  if (page !== "board" || document.hidden || $("v-board").classList.contains("hide")) return;
+  const busy = boardCache && boardCache.projects && boardCache.projects.some((p) => p.updating);
+  if (Date.now() - lastPoll >= (busy ? 6000 : 20000)) { lastPoll = Date.now(); renderBoard(); }
+}, 2000);
 $("t-main").onclick = () => setPage("main");
 $("t-board").onclick = () => setPage("board");
-$("b-board").onclick = () => renderBoard();
+$("b-board").onclick = () => { askRefresh(true).catch(() => {}); renderBoard(); setTimeout(renderBoard, 8000); };
 $("b-enable").onclick = enable;
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js");
