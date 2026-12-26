@@ -93,6 +93,21 @@
   .sheet-head { display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; } .sheet-head button { flex:none; padding:7px 14px; font-size:14px; }
   .sheet label { display:flex; align-items:center; gap:10px; padding:11px 2px; border-top:1px solid var(--line); font-size:16px; }
   .sheet input { width:20px; height:20px; accent-color:var(--link); }
+  .list .th { touch-action:pan-y; }
+  .th { position:relative; -webkit-touch-callout:none; transition:transform .18s; background:var(--tile); }
+  .th.swiping { transition:none; }
+  .th.pressed { opacity:.6; }
+  .swipe-bg { position:relative; overflow:hidden; border-radius:8px; }
+  .swipe-bg::after { content:"Clear"; position:absolute; right:0; top:0; bottom:0; display:flex; align-items:center; padding:0 14px;
+                     background:#30c85e; color:#fff; font:700 13px -apple-system, system-ui, sans-serif; z-index:-1; opacity:0; }
+  .swipe-bg.on::after { opacity:1; }
+  .swipe-bg { isolation:isolate; }
+  .act-title { font-weight:600; font-size:15px; margin:4px 2px 12px; color:var(--muted); }
+  .act-btn { display:block; width:100%; margin-top:8px; font-size:17px; } .act-btn.clear { background:#30c85e; color:#fff; }
+  .toast { position:fixed; left:12px; right:12px; bottom:calc(env(safe-area-inset-bottom) + 74px); background:#1d1d1f; color:#fff; border-radius:14px;
+           padding:12px 14px; display:flex; align-items:center; gap:10px; font-size:14px; z-index:9; box-shadow:0 6px 20px rgba(0,0,0,.25); }
+  .toast.hide { display:none; } .toast span { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .toast button { flex:none; background:none; color:#64a8ff; padding:4px 6px; font-size:15px; }
   .theme { margin-top:10px; } .theme button { flex:none; background:none; color:var(--muted); font-size:13px; padding:4px 8px; text-decoration:underline; }
 </style>
 </head>
@@ -137,6 +152,10 @@
     <div class="chips"><button id="v-needs">Needs you only</button><button id="v-compact">Titles only</button><button id="v-projects">Projects</button></div>
   </div>
   <div id="board"></div>
+  <div id="act" class="sheet hide"><div class="sheet-box"><div class="act-title" id="act-title"></div>
+    <button class="act-btn clear" id="act-clear">Clear thread</button><button class="act-btn" id="act-open">Open in Claude</button>
+    <button class="act-btn" id="act-cancel">Cancel</button></div></div>
+  <div id="toast" class="toast hide"><span id="toast-text"></span><button id="toast-undo">Undo</button></div>
   <div id="sheet" class="sheet hide"><div class="sheet-box"><div class="sheet-head"><b>Show projects</b><button id="sheet-done">Done</button></div><div id="sheet-list"></div></div></div>
 </section>
 
@@ -371,8 +390,8 @@ function threadHTML(p, t) {
   const url = t.id && t.id.startsWith("cmsg_") ? `https://claude.ai/code/project/${encodeURIComponent(p.id)}?thread=${encodeURIComponent(t.id)}`
     : `https://claude.ai/code/project/${encodeURIComponent(p.id)}`;
   const icon = t.state === "Done" ? ICON_DONE : t.state === "Failed" ? ICON_FAIL : ICON_THREAD;
-  return `<a class="th" href="${esc(url)}" target="_blank" rel="noopener"><div class="tt">${icon}<span>${esc(t.title)}${t.new ? ' <span class="new">new</span>' : ""}</span></div>
-    ${!view.compact && t.bullets && t.bullets.length ? `<ul>${t.bullets.map((x) => `<li>${esc(plain(x))}</li>`).join("")}</ul>` : ""}</a>`;
+  return `<div class="swipe-bg"><a class="th" href="${esc(url)}" target="_blank" rel="noopener" data-p="${esc(p.id)}" data-t="${esc(t.id || "")}" data-title="${esc(t.title)}"><div class="tt">${icon}<span>${esc(t.title)}${t.new ? ' <span class="new">new</span>' : ""}</span></div>
+    ${!view.compact && t.bullets && t.bullets.length ? `<ul>${t.bullets.map((x) => `<li>${esc(plain(x))}</li>`).join("")}</ul>` : ""}</a></div>`;
 }
 
 function groupsOf(p) {
@@ -402,7 +421,7 @@ function tileHTML(p) {
 
 function shownProjects(b) {
   return (b.projects || []).filter((p) => !view.hidden.includes(p.id))
-    .map((p) => Object.assign({}, p, { threads: (p.threads || []).filter((t) => !view.needsOnly || t.state === "Needs you") }))
+    .map((p) => Object.assign({}, p, { threads: (p.threads || []).filter((t) => (!view.needsOnly || t.state === "Needs you") && !clearedHere[t.id]) }))
     .filter((p) => p.threads.length)
     .sort((x, y) => y.threads.filter((t) => t.state === "Needs you").length - x.threads.filter((t) => t.state === "Needs you").length);
 }
@@ -437,6 +456,94 @@ function drawBoard(b) {
   const nb = el.querySelector(".board"); if (nb) nb.scrollLeft = left;
   tick();
 }
+
+// ---- Clear a thread from the phone: long press (any view) or swipe left (List and an opened tile).
+// The tap is signed like an approval; the Mac checks it and Claude Status resolves the thread,
+// the same as the × on the Mac board.
+const clearedHere = JSON.parse(localStorage.getItem("clearedHere") || "{}");
+function saveCleared() {
+  for (const [k, v] of Object.entries(clearedHere)) if (Date.now() - v > 180000) delete clearedHere[k];  // the board has caught up by then
+  localStorage.setItem("clearedHere", JSON.stringify(clearedHere));
+}
+let toastTimer = null, lastClear = null;
+async function sendThread(action, pid, tid, title) {
+  const ts = Math.floor(Date.now() / 1000);
+  await post({ t: action, project: pid, thread: tid, title, ts, sig: await sign(["claude-allow/v1", action, pid, tid, ts].join("\n")) });
+}
+async function clearThread(pid, tid, title) {
+  if (!tid) return;
+  clearedHere[tid] = Date.now(); saveCleared(); drawBoard(boardCache); renderBadges();
+  lastClear = { pid, tid, title };
+  showToast(`Cleared “${title}”`, true);
+  try { await sendThread("clear", pid, tid, title); }
+  catch (e) { delete clearedHere[tid]; saveCleared(); drawBoard(boardCache); showToast("Couldn't clear it: " + (e.message || e), false); }
+}
+async function undoClear() {
+  if (!lastClear) return;
+  const { pid, tid, title } = lastClear; lastClear = null;
+  delete clearedHere[tid]; saveCleared(); drawBoard(boardCache); renderBadges();
+  showToast(`Reopened “${title}”`, false);
+  try { await sendThread("reopen", pid, tid, title); } catch (e) { showToast("Couldn't reopen it: " + (e.message || e), false); }
+}
+function showToast(text, undo) {
+  $("toast-text").textContent = text;
+  $("toast-undo").classList.toggle("hide", !undo);
+  $("toast").classList.remove("hide");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => $("toast").classList.add("hide"), undo ? 7000 : 3000);
+}
+$("toast-undo").onclick = () => { $("toast").classList.add("hide"); undoClear(); };
+
+let actTarget = null;
+function openAct(a) {
+  actTarget = { pid: a.dataset.p, tid: a.dataset.t, title: a.dataset.title, url: a.href };
+  $("act-title").textContent = a.dataset.title;
+  $("act-clear").classList.toggle("hide", !a.dataset.t);
+  $("act").classList.remove("hide");
+}
+$("act-clear").onclick = () => { $("act").classList.add("hide"); if (actTarget) clearThread(actTarget.pid, actTarget.tid, actTarget.title); };
+$("act-open").onclick = () => { $("act").classList.add("hide"); if (actTarget) window.open(actTarget.url, "_blank"); };
+$("act-cancel").onclick = () => $("act").classList.add("hide");
+$("act").addEventListener("click", (e) => { if (e.target.id === "act") $("act").classList.add("hide"); });
+
+// Touch handling: hold 0.5 s for the menu; in List views a swipe left past a third clears.
+let touch = null;
+$("board").addEventListener("touchstart", (e) => {
+  const a = e.target.closest("a.th"); if (!a) return;
+  const t0 = e.touches[0];
+  touch = { a, x: t0.clientX, y: t0.clientY, dx: 0, mode: null, swipeOK: !!a.closest(".list") && !!a.dataset.t };
+  touch.timer = setTimeout(() => { if (touch && !touch.mode) { touch.mode = "press"; a.classList.add("pressed"); if (navigator.vibrate) navigator.vibrate(10); openAct(a); } }, 500);
+}, { passive: true });
+$("board").addEventListener("touchmove", (e) => {
+  if (!touch) return;
+  const t0 = e.touches[0], dx = t0.clientX - touch.x, dy = t0.clientY - touch.y;
+  if (!touch.mode && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) {
+    clearTimeout(touch.timer);
+    touch.mode = touch.swipeOK && Math.abs(dx) > Math.abs(dy) && dx < 0 ? "swipe" : "scroll";
+  }
+  if (touch.mode === "swipe") {
+    e.preventDefault();
+    touch.dx = Math.min(0, dx);
+    touch.a.classList.add("swiping"); touch.a.parentElement.classList.add("on");
+    touch.a.style.transform = `translateX(${touch.dx}px)`;
+  }
+}, { passive: false });
+$("board").addEventListener("touchend", (e) => {
+  if (!touch) return;
+  clearTimeout(touch.timer);
+  const { a, mode, dx } = touch; touch = null;
+  a.classList.remove("swiping", "pressed");
+  if (mode === "swipe") {
+    if (dx < -a.offsetWidth / 3) { a.style.transform = "translateX(-110%)"; setTimeout(() => clearThread(a.dataset.p, a.dataset.t, a.dataset.title), 160); }
+    else { a.style.transform = ""; setTimeout(() => a.parentElement.classList.remove("on"), 200); }
+  }
+  if (mode === "press" || mode === "swipe") a.dataset.block = "1";  // don't also follow the link
+});
+$("board").addEventListener("click", (e) => {
+  const a = e.target.closest("a.th");
+  if (a && a.dataset.block) { e.preventDefault(); delete a.dataset.block; }
+}, true);
+$("board").addEventListener("contextmenu", (e) => { if (e.target.closest("a.th")) e.preventDefault(); });
 
 function openSheet() {
   const ps = (boardCache && boardCache.projects) || [];
@@ -474,7 +581,7 @@ async function renderBoard() {
 async function renderBadges() {
   const open = (await reqAll()).filter((r) => (r.kind === "alert" ? r.status === "needs" : r.status === "pending")).length;
   $("badge-main").innerHTML = open ? `<span class="badge">${open}</span>` : "";
-  const needs = boardCache && boardCache.projects ? boardCache.projects.reduce((n, p) => n + p.threads.filter((t) => t.state === "Needs you").length, 0) : 0;
+  const needs = boardCache && boardCache.projects ? boardCache.projects.filter((p) => !view.hidden.includes(p.id)).reduce((n, p) => n + p.threads.filter((t) => t.state === "Needs you" && !clearedHere[t.id]).length, 0) : 0;
   $("badge-board").innerHTML = needs ? `<span class="badge">${needs}</span>` : "";
 }
 
